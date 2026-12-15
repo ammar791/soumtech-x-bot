@@ -104,9 +104,11 @@ def fmt_date(s):
     return f"يوم {DAYS[d.weekday()]} {d.day} {MONTHS[d.month - 1]} {d.year} الساعة {(h % 12) or 12}:{d.minute:02d} {period}"
 
 
-def marketing_line(cat, count):
+def marketing_line(cat, count, extra=""):
     c = (cat or "").strip()
     one = not count or count <= 1
+    if "لوح" in c or "أرقام" in extra or "ارقام" in extra or "لوح" in extra:
+        return "لوحةٌ مميزة برقم استثنائي يعكس التفرّد والتميّز" if one else "لوحاتٌ مميزة بأرقام استثنائية تعكس التفرّد والتميّز"
     if "عقار" in c:
         return "فرصةٌ عقارية واعدة في موقع استراتيجي تجمع بين القيمة والعائد" if one else "فرصٌ عقارية واعدة في مواقع استراتيجية تجمع بين القيمة والعائد"
     if "مركب" in c:
@@ -125,13 +127,17 @@ def build_text(a, tab):
     name = n if n.startswith("مزاد") else "مزاد " + n
     city = (a.get("cityName") or "").strip()
     agent = (a.get("organizationName") or a.get("ownerName") or "").strip()
-    line2 = f"من {city}، {marketing_line(a.get('categoryTitle'), a.get('noOfAuctions'))}"
+    extra = f"{a.get('name') or ''} {a.get('targetName') or ''}"
+    line2 = f"من {city}، {marketing_line(a.get('categoryTitle'), a.get('noOfAuctions'), extra)}"
+    # إذا الوكيل هو سومتك نفسها، لا نكرر الاسم
+    by = ("تطرحها لكم المنصة الوطنية للمزادات - سومتك" if "سومتك" in agent
+          else f"تطرحها لكم {agent}\nعبر المنصة الوطنية للمزادات - سومتك")
     link = f"{BASE}/auctions/{a['id']}/assets"
     if tab == "current":
         head, when = f"انطلق {name}", f"ينتهي المزاد {fmt_date(a.get('endDate'))}"
     else:
         head, when = f"{TEASERS[a['id'] % len(TEASERS)]} {name}", f"يبدأ المزاد {fmt_date(a.get('startDate'))}"
-    return f"{head}\n{line2}\n\nتطرحها لكم {agent}\nعبر المنصة الوطنية للمزادات - سومتك\n\n{when}\nلا تفوت الفرصة!\n{link}"
+    return f"{head}\n{line2}\n\n{by}\n\n{when}\nلا تفوت الفرصة!\n{link}"
 
 
 # ---------- X (OAuth 2.0 مع refresh token) ----------
