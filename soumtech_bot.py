@@ -243,6 +243,7 @@ def make_issue(item):
         "## تغريدة جديدة تنتظر موافقتك\n\n"
         f"{img_md}```\n{item['text']}\n```\n\n"
         "**للموافقة:** رد على هذا الإيميل (أو اكتب تعليق هنا) بكلمة: **نشر**\n\n"
+        "**للتعديل:** اكتب **نشر** في أول سطر، وتحتها النص الجديد كامل.\n\n"
         "**للإلغاء:** رد بكلمة: **لا**\n\n"
         f"<!-- SOUMTECH:{meta_b64} -->"
     )
@@ -263,6 +264,23 @@ def first_line(s):
     return ""
 
 
+def custom_text(body):
+    """لو كتبت بعد كلمة "نشر" نص جديد، نستخدمه بدل النص الجاهز."""
+    lines = (body or "").splitlines()
+    out, started = [], False
+    for line in lines:
+        t = line.strip()
+        if not started:
+            if t:
+                started = True  # هذا سطر "نشر" نفسه
+            continue
+        if t.startswith(">") or re.match(r"^(في|On)\s.*(كتب|wrote)", t) or t.startswith("--"):
+            break  # بداية الاقتباس من إيميل GitHub
+        out.append(line.rstrip())
+    text = "\n".join(out).strip()
+    return text or None
+
+
 def process_approvals(state):
     issues = gh("GET", f"/issues?state=open&labels={urllib.parse.quote(LABEL)}&per_page=50")
     for iss in issues:
@@ -270,7 +288,7 @@ def process_approvals(state):
         if not meta:
             continue
         comments = gh("GET", f"/issues/{iss['number']}/comments?per_page=100")
-        decision = None
+        decision, override = None, None
         for c in comments:
             if c.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"):
                 continue
@@ -279,6 +297,7 @@ def process_approvals(state):
                 decision = "no"
             elif w in ("نشر", "انشر", "✅") or w.startswith("نشر") or w.startswith("انشر"):
                 decision = "yes"
+                override = custom_text(c.get("body"))
         if decision == "no":
             gh("POST", f"/issues/{iss['number']}/comments", {"body": "❌ تم الإلغاء، ما نزلت التغريدة."})
             gh("PATCH", f"/issues/{iss['number']}", {"state": "closed", "state_reason": "not_planned"})
@@ -287,7 +306,7 @@ def process_approvals(state):
             try:
                 token = get_access_token(state)
                 media_id = x_upload_image(meta["image"], token) if meta.get("image") else None
-                tid = x_post(meta["text"], token, media_id)
+                tid = x_post(override or meta["text"], token, media_id)
             except Exception as e:
                 gh("POST", f"/issues/{iss['number']}/comments",
                    {"body": f"⚠️ صار خطأ وقت النشر، بيحاول مرة ثانية بالتشغيل الجاي:\n```\n{e}\n```"})
