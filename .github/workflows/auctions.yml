@@ -2,7 +2,7 @@ name: سومتك - تغريدات المزادات
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # كل 10 دقائق (GitHub أحيانًا يتأخر شوي)
+    - cron: "3-59/10 * * * *"   # كل 10 دقائق
   workflow_dispatch: {}       # تشغيل يدوي من تبويب Actions
 
 permissions:
