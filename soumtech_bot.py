@@ -7,7 +7,7 @@
 - ترد بكلمة "لا" ← تنلغى
 مكتبات بايثون الأساسية فقط، ما يحتاج تثبيت شي.
 """
-import base64, hashlib, hmac, json, os, re, secrets, sys, time, uuid
+import base64, hashlib, json, os, re, subprocess, sys, uuid
 import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -134,29 +134,52 @@ def build_text(a, tab):
     return f"{head}\n{line2}\n\nتطرحها لكم {agent}\nعبر المنصة الوطنية للمزادات - سومتك\n\n{when}\nلا تفوت الفرصة!\n{link}"
 
 
-# ---------- X (OAuth 1.0a) ----------
-def _pct(s):
-    return urllib.parse.quote(str(s), safe="~")
+# ---------- X (OAuth 2.0 مع refresh token) ----------
+TOKEN_FILE = "token.enc"   # الـ refresh token مشفّر بـ X_CLIENT_SECRET (المستودع عام)
+_access_token = None
 
 
-def oauth_header(method, url, params=None):
-    oauth = {
-        "oauth_consumer_key": os.environ["X_API_KEY"],
-        "oauth_nonce": secrets.token_hex(16),
-        "oauth_signature_method": "HMAC-SHA1",
-        "oauth_timestamp": str(int(time.time())),
-        "oauth_token": os.environ["X_ACCESS_TOKEN"],
-        "oauth_version": "1.0",
-    }
-    allp = {**oauth, **(params or {})}
-    pstr = "&".join(f"{_pct(k)}={_pct(v)}" for k, v in sorted(allp.items()))
-    base = "&".join([method.upper(), _pct(url), _pct(pstr)])
-    key = f"{_pct(os.environ['X_API_SECRET'])}&{_pct(os.environ['X_ACCESS_SECRET'])}"
-    oauth["oauth_signature"] = base64.b64encode(hmac.new(key.encode(), base.encode(), hashlib.sha1).digest()).decode()
-    return "OAuth " + ", ".join(f'{_pct(k)}="{_pct(v)}"' for k, v in sorted(oauth.items()))
+def _openssl(args, data):
+    r = subprocess.run(["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-a", "-A", *args,
+                        "-pass", "env:X_CLIENT_SECRET"], input=data, capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError("openssl: " + r.stderr.decode(errors="ignore"))
+    return r.stdout
 
 
-def x_upload_image(img_url):
+def _seed_hash():
+    return hashlib.sha256(os.environ.get("X_REFRESH_TOKEN", "").encode()).hexdigest()[:16]
+
+
+def get_access_token(state):
+    """يجدد التوكن. X يغيّر الـ refresh token كل مرة، فنحفظ الجديد مشفّر في المستودع."""
+    global _access_token
+    if _access_token:
+        return _access_token
+    seed = _seed_hash()
+    if os.path.exists(TOKEN_FILE) and state.get("seed_hash") == seed:
+        with open(TOKEN_FILE, "rb") as f:
+            refresh = _openssl(["-d"], f.read().strip()).decode().strip()
+    else:  # أول مرة أو انحط refresh token جديد في الـ secrets
+        refresh = os.environ["X_REFRESH_TOKEN"].strip()
+    cid, csec = os.environ["X_CLIENT_ID"], os.environ["X_CLIENT_SECRET"]
+    body = urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": refresh, "client_id": cid}).encode()
+    basic = base64.b64encode(f"{cid}:{csec}".encode()).decode()
+    status, raw = http("POST", "https://api.x.com/2/oauth2/token",
+                       {"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"}, body)
+    if status >= 300:
+        raise RuntimeError(f"تجديد توكن X فشل {status}: {raw[:300]!r}")
+    j = json.loads(raw)
+    if j.get("refresh_token"):
+        with open(TOKEN_FILE, "wb") as f:
+            f.write(_openssl([], j["refresh_token"].encode()))
+        state["seed_hash"] = seed
+        save_state(state)  # نحفظ فورًا عشان ما يضيع التوكن الجديد
+    _access_token = j["access_token"]
+    return _access_token
+
+
+def x_upload_image(img_url, token):
     status, img = http("GET", img_url)
     if status != 200:
         raise RuntimeError(f"تحميل الصورة فشل {status}")
@@ -168,19 +191,19 @@ def x_upload_image(img_url):
         f"--{b}\r\nContent-Disposition: form-data; name=\"media\"; filename=\"auction.{ext}\"\r\nContent-Type: {mime}\r\n\r\n"
     ).encode() + img + f"\r\n--{b}--\r\n".encode()
     url = "https://api.x.com/2/media/upload"
-    status, raw = http("POST", url, {"Authorization": oauth_header("POST", url), "Content-Type": f"multipart/form-data; boundary={b}"}, body)
+    status, raw = http("POST", url, {"Authorization": f"Bearer {token}", "Content-Type": f"multipart/form-data; boundary={b}"}, body)
     if status >= 300:
         raise RuntimeError(f"رفع الصورة لـ X فشل {status}: {raw[:300]!r}")
     j = json.loads(raw)
     return (j.get("data") or {}).get("id") or j.get("media_id_string")
 
 
-def x_post(text, media_id=None):
+def x_post(text, token, media_id=None):
     url = "https://api.x.com/2/tweets"
     payload = {"text": text}
     if media_id:
         payload["media"] = {"media_ids": [media_id]}
-    status, raw = http("POST", url, {"Authorization": oauth_header("POST", url), "Content-Type": "application/json"},
+    status, raw = http("POST", url, {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
                        json.dumps(payload).encode())
     if status >= 300:
         raise RuntimeError(f"نشر التغريدة فشل {status}: {raw[:300]!r}")
@@ -229,7 +252,7 @@ def first_line(s):
     return ""
 
 
-def process_approvals():
+def process_approvals(state):
     issues = gh("GET", f"/issues?state=open&labels={urllib.parse.quote(LABEL)}&per_page=50")
     for iss in issues:
         meta = read_meta(iss.get("body"))
@@ -251,8 +274,9 @@ def process_approvals():
             print(f"#{iss['number']} ملغي")
         elif decision == "yes":
             try:
-                media_id = x_upload_image(meta["image"]) if meta.get("image") else None
-                tid = x_post(meta["text"], media_id)
+                token = get_access_token(state)
+                media_id = x_upload_image(meta["image"], token) if meta.get("image") else None
+                tid = x_post(meta["text"], token, media_id)
             except Exception as e:
                 gh("POST", f"/issues/{iss['number']}/comments",
                    {"body": f"⚠️ صار خطأ وقت النشر، بيحاول مرة ثانية بالتشغيل الجاي:\n```\n{e}\n```"})
@@ -297,7 +321,7 @@ def main():
         return
     state = check_new(load_state())
     save_state(state)
-    process_approvals()
+    process_approvals(state)
 
 
 if __name__ == "__main__":

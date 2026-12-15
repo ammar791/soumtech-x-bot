@@ -7,13 +7,11 @@
 
 ## الإعداد (مرة وحدة)
 
-1. **Settings ← Secrets and variables ← Actions ← New repository secret**، وأضف الأربعة من X Developer Console (Keys and tokens):
-   - `X_API_KEY`: API Key (Consumer Key)
-   - `X_API_SECRET`: API Key Secret
-   - `X_ACCESS_TOKEN`: Access Token
-   - `X_ACCESS_SECRET`: Access Token Secret
+1. **Settings ← Secrets and variables ← Actions ← New repository secret**، وأضف اثنين:
+   - `X_CLIENT_SECRET`: الـ Client Secret من X Developer Console
+   - `X_REFRESH_TOKEN`: الـ Refresh Token اللي يطلع لما تضغط Generate عند Access Token
 
-   لازم يكون الـ Access Token بصلاحية **Read and Write**.
+   البوت يجدد التوكن من نفسه ويحفظ الجديد مشفّر في `token.enc`.
 2. تبويب **Actions**: فعّل الـ workflows، وبعدها **Run workflow** مرة. أول تشغيل يسجل المزادات الموجودة بدون ما يطلب موافقة.
 3. **Watch ← All Activity** عشان توصلك إيميلات الـ Issues.
 
