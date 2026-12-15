@@ -124,25 +124,49 @@ def marketing_line(cat, count, extra=""):
     return "فرصةٌ استثمارية مميزة بقيمة تنافسية" if one else "فرصٌ استثمارية مميزة بقيم تنافسية"
 
 
+def short_line(cat, count, extra, city):
+    """سطر قصير بأسلوب تغريدات سومتك المعتادة."""
+    c = (cat or "").strip()
+    one = not count or count <= 1
+    frm = f" من {city}" if city else ""
+    if "لوح" in c or "لوح" in extra:
+        return ("لوحة مميزة برقم استثنائي" if one else "لوحات مميزة بأرقام استثنائية") + " !"
+    if any(w in extra for w in ("أرقام", "ارقام", "رقم", "جوال", "هاتف")):
+        return ("رقم هاتف مميز" if one else "أرقام هواتف مميزة") + " !"
+    if "عقار" in c:
+        return ("فرصة عقارية نوعية" if one else "فرص عقارية نوعية") + frm + " !"
+    if "مركب" in c:
+        return ("مركبة مميزة" if one else "مركبات متنوعة") + frm + " !"
+    if "منقول" in c:
+        return "أصول ومعدات متنوعة" + frm + " !"
+    if "فن" in c:
+        return ("قطعة فنية نادرة" if one else "مقتنيات فنية نادرة") + frm + " !"
+    return ("فرصة نوعية" if one else "فرص نوعية") + frm + " !"
+
+
+def short_date(s):
+    if not s:
+        return ""
+    d = datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone(RIYADH)
+    return f"{DAYS[d.weekday()]} {d.day} {MONTHS[d.month - 1]}"
+
+
 def build_text(a, tab):
     n = (a.get("name") or "").strip()
-    name = n if n.startswith("مزاد") else "مزاد " + n
+    name = n[4:].strip() if n.startswith("مزاد ") else n
     city = (a.get("cityName") or "").strip()
-    agent = (a.get("organizationName") or a.get("ownerName") or "").strip()
-    extra = f"{a.get('name') or ''} {a.get('targetName') or ''}"
-    ml0 = marketing_line(a.get('categoryTitle'), a.get('noOfAuctions'), extra)
-    # أرقام الهواتف ما لها مدينة
-    line2 = ml0 if ml0.startswith(("رقم", "أرقام")) or not city else f"من {city}، {ml0}"
-    # إذا الوكيل هو سومتك نفسها، لا نكرر الاسم
-    ml = marketing_line(a.get('categoryTitle'), a.get('noOfAuctions'), extra)
-    verb = "تطرحه" if ml.startswith("رقم") else "تطرحها"
-    by = (f"{verb} لكم المنصة الوطنية للمزادات - سومتك" if "سومتك" in agent
-          else f"{verb} لكم {agent}\nعبر المنصة الوطنية للمزادات - سومتك")
+    extra = f"{n} {a.get('targetName') or ''}"
+    lines = [f'انطلق مزاد "{name}"' if tab == "current" else f'ترقبوا مزاد "{name}"']
+    if a.get("isInfath"):
+        lines.append("تحت إشراف مركز الإسناد والتصفية إنفاذ")
+    lines.append(short_line(a.get("categoryTitle"), a.get("noOfAuctions"), extra, city))
+    lines.append("")
     if tab == "current":
-        head, when = f"انطلق {name}", f"ينتهي المزاد {fmt_date(a.get('endDate'))}"
+        lines.append(f"ينتهي المزاد {short_date(a.get('endDate'))}،")
     else:
-        head, when = f"{TEASERS[a['id'] % len(TEASERS)]} {name}", f"يبدأ المزاد {fmt_date(a.get('startDate'))}"
-    return f"{head}\n{line2}\n\n{by}\n\n{when}\nلا تفوت الفرصة!"
+        lines.append(f"يبدأ المزاد {short_date(a.get('startDate'))}،")
+    lines.append("إلكترونياً عبر منصة سومتك")
+    return "\n".join(lines)
 
 
 # ---------- X (OAuth 2.0 مع refresh token) ----------
