@@ -107,8 +107,10 @@ def fmt_date(s):
 def marketing_line(cat, count, extra=""):
     c = (cat or "").strip()
     one = not count or count <= 1
-    if "لوح" in c or "أرقام" in extra or "ارقام" in extra or "لوح" in extra:
+    if "لوح" in c or "لوح" in extra:
         return "لوحةٌ مميزة برقم استثنائي يعكس التفرّد والتميّز" if one else "لوحاتٌ مميزة بأرقام استثنائية تعكس التفرّد والتميّز"
+    if any(w in extra for w in ("أرقام", "ارقام", "رقم", "جوال", "هاتف")):
+        return "رقم هاتف مميز برقم يعكس التفرّد" if one else "أرقام هواتف مميزة تعكس التفرّد"
     if "عقار" in c:
         return "فرصةٌ عقارية واعدة في موقع استراتيجي تجمع بين القيمة والعائد" if one else "فرصٌ عقارية واعدة في مواقع استراتيجية تجمع بين القيمة والعائد"
     if "مركب" in c:
@@ -128,16 +130,19 @@ def build_text(a, tab):
     city = (a.get("cityName") or "").strip()
     agent = (a.get("organizationName") or a.get("ownerName") or "").strip()
     extra = f"{a.get('name') or ''} {a.get('targetName') or ''}"
-    line2 = f"من {city}، {marketing_line(a.get('categoryTitle'), a.get('noOfAuctions'), extra)}"
+    ml0 = marketing_line(a.get('categoryTitle'), a.get('noOfAuctions'), extra)
+    # أرقام الهواتف ما لها مدينة
+    line2 = ml0 if ml0.startswith(("رقم", "أرقام")) or not city else f"من {city}، {ml0}"
     # إذا الوكيل هو سومتك نفسها، لا نكرر الاسم
-    by = ("تطرحها لكم المنصة الوطنية للمزادات - سومتك" if "سومتك" in agent
-          else f"تطرحها لكم {agent}\nعبر المنصة الوطنية للمزادات - سومتك")
-    link = f"{BASE}/auctions/{a['id']}/assets"
+    ml = marketing_line(a.get('categoryTitle'), a.get('noOfAuctions'), extra)
+    verb = "تطرحه" if ml.startswith("رقم") else "تطرحها"
+    by = (f"{verb} لكم المنصة الوطنية للمزادات - سومتك" if "سومتك" in agent
+          else f"{verb} لكم {agent}\nعبر المنصة الوطنية للمزادات - سومتك")
     if tab == "current":
         head, when = f"انطلق {name}", f"ينتهي المزاد {fmt_date(a.get('endDate'))}"
     else:
         head, when = f"{TEASERS[a['id'] % len(TEASERS)]} {name}", f"يبدأ المزاد {fmt_date(a.get('startDate'))}"
-    return f"{head}\n{line2}\n\n{by}\n\n{when}\nلا تفوت الفرصة!\n{link}"
+    return f"{head}\n{line2}\n\n{by}\n\n{when}\nلا تفوت الفرصة!"
 
 
 # ---------- X (OAuth 2.0 مع refresh token) ----------
