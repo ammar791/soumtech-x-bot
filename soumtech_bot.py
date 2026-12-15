@@ -328,14 +328,17 @@ SCOPES = "tweet.read tweet.write users.read media.write offline.access"
 
 
 def authorize():
-    """ربط X بصلاحية رفع الصور: يفتح Issue فيه رابط الموافقة، وينتظر الكود في تعليق."""
+    """ربط X بصلاحية رفع الصور. الكود يوصل مشفّر بمفتاح RSA مؤقت، فما يظهر للعامة."""
     verifier = base64.urlsafe_b64encode(os.urandom(48)).decode().rstrip("=")
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     st = uuid.uuid4().hex
+    subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "/tmp/k.pem"], check=True, capture_output=True)
+    pub = subprocess.run(["openssl", "pkey", "-in", "/tmp/k.pem", "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
     url = "https://x.com/i/oauth2/authorize?" + urllib.parse.urlencode({
         "response_type": "code", "client_id": os.environ["X_CLIENT_ID"], "redirect_uri": REDIRECT_URI,
         "scope": SCOPES, "state": st, "code_challenge": challenge, "code_challenge_method": "S256"})
-    iss = gh("POST", "/issues", {"title": "ربط حساب X", "body": f"افتح الرابط ووافق:\n\n{url}\n\n<!-- AUTH_STATE:{st} -->"})
+    iss = gh("POST", "/issues", {"title": "ربط حساب X", "body":
+        f"افتح الرابط ووافق:\n\n{url}\n\n<!-- PUBKEY:{base64.b64encode(pub).decode()} -->"})
     num = iss["number"]
     print("AUTH_ISSUE", num, flush=True)
     deadline = time.time() + 600
@@ -343,9 +346,19 @@ def authorize():
     while time.time() < deadline and not code:
         time.sleep(2)
         for c in gh("GET", f"/issues/{num}/comments?per_page=100"):
-            m = re.search(r"[?&]code=([^&\s]+)", c.get("body") or "")
-            if m and f"state={st}" in c["body"]:
-                code = urllib.parse.unquote(m.group(1))
+            m = re.search(r"ENC:([A-Za-z0-9+/=]+)", c.get("body") or "")
+            if not m:
+                continue
+            with open("/tmp/c.bin", "wb") as f:
+                f.write(base64.b64decode(m.group(1)))
+            r = subprocess.run(["openssl", "pkeyutl", "-decrypt", "-inkey", "/tmp/k.pem", "-in", "/tmp/c.bin",
+                                "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256",
+                                "-pkeyopt", "rsa_mgf1_md:sha256"], capture_output=True)
+            if r.returncode != 0:
+                continue
+            got_code, _, got_state = r.stdout.decode().partition("|")
+            if got_state == st:
+                code = got_code
     if not code:
         raise RuntimeError("ما وصل الكود خلال 10 دقائق")
     cid, csec = os.environ["X_CLIENT_ID"], os.environ["X_CLIENT_SECRET"]
