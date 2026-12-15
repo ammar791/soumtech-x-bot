@@ -7,7 +7,7 @@
 - ترد بكلمة "لا" ← تنلغى
 مكتبات بايثون الأساسية فقط، ما يحتاج تثبيت شي.
 """
-import base64, hashlib, json, os, re, subprocess, sys, uuid
+import base64, hashlib, json, os, re, subprocess, sys, time, uuid
 import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -323,8 +323,55 @@ def check_new(state):
     return state
 
 
+REDIRECT_URI = "https://github.com/ammar791/soumtech-x-bot"
+SCOPES = "tweet.read tweet.write users.read media.write offline.access"
+
+
+def authorize():
+    """ربط X بصلاحية رفع الصور: يفتح Issue فيه رابط الموافقة، وينتظر الكود في تعليق."""
+    verifier = base64.urlsafe_b64encode(os.urandom(48)).decode().rstrip("=")
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    st = uuid.uuid4().hex
+    url = "https://x.com/i/oauth2/authorize?" + urllib.parse.urlencode({
+        "response_type": "code", "client_id": os.environ["X_CLIENT_ID"], "redirect_uri": REDIRECT_URI,
+        "scope": SCOPES, "state": st, "code_challenge": challenge, "code_challenge_method": "S256"})
+    iss = gh("POST", "/issues", {"title": "ربط حساب X", "body": f"افتح الرابط ووافق:\n\n{url}\n\n<!-- AUTH_STATE:{st} -->"})
+    num = iss["number"]
+    print("AUTH_ISSUE", num, flush=True)
+    deadline = time.time() + 600
+    code = None
+    while time.time() < deadline and not code:
+        time.sleep(2)
+        for c in gh("GET", f"/issues/{num}/comments?per_page=100"):
+            m = re.search(r"[?&]code=([^&\s]+)", c.get("body") or "")
+            if m and f"state={st}" in c["body"]:
+                code = urllib.parse.unquote(m.group(1))
+    if not code:
+        raise RuntimeError("ما وصل الكود خلال 10 دقائق")
+    cid, csec = os.environ["X_CLIENT_ID"], os.environ["X_CLIENT_SECRET"]
+    body = urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT_URI,
+                                   "code_verifier": verifier, "client_id": cid}).encode()
+    basic = base64.b64encode(f"{cid}:{csec}".encode()).decode()
+    status, raw = http("POST", "https://api.x.com/2/oauth2/token",
+                       {"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"}, body)
+    if status >= 300:
+        gh("POST", f"/issues/{num}/comments", {"body": f"⚠️ فشل الربط {status}"})
+        raise RuntimeError(f"تبديل الكود فشل {status}: {raw[:300]!r}")
+    j = json.loads(raw)
+    with open(TOKEN_FILE, "wb") as f:
+        f.write(_openssl([], j["refresh_token"].encode()))
+    state = load_state() or {"seen": []}
+    state["seed_hash"] = _seed_hash()
+    save_state(state)
+    gh("POST", f"/issues/{num}/comments", {"body": f"✅ تم ربط X. الصلاحيات: {j.get('scope')}"})
+    gh("PATCH", f"/issues/{num}", {"state": "closed"})
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "run"
+    if mode == "authorize":
+        authorize()
+        return
     if mode == "preview":  # تجربة محلية: يطبع التغريدات بدون أي نشر
         for tab in TABS:
             for a in fetch_tab(tab):
